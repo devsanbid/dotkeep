@@ -377,7 +377,15 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend;
+        const QString worker = dir.filePath("upload.py");
+        QVERIFY(write(worker, R"py(
+import json, sys, time
+if sys.argv[1] == 'backup':
+    print(json.dumps({'progress': {'stage':'upload', 'sent':2621440, 'total':10485760, 'speed':524288}}), flush=True)
+    time.sleep(15)
+print(json.dumps({'key': True}))
+)py"));
+        Backend backend(nullptr, worker);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -400,6 +408,23 @@ private slots:
         QVERIFY(dialog);
         QTest::keyClick(window, Qt::Key_Space);
         QTRY_VERIFY(dialog->property("opened").toBool());
+        window->setProperty("phase", "running");
+        backend.run("backup", "me/backup", false, {}, {});
+        auto *percent = window->findChild<QObject *>("uploadPercent");
+        auto *cancel = window->findChild<QQuickItem *>("cancelUpload");
+        auto *bar = window->findChild<QObject *>("uploadProgress");
+        QVERIFY(percent && cancel && bar);
+        QTRY_COMPARE(percent->property("text").toString(), QString("25%"));
+        QCOMPARE(bar->property("value").toDouble(), 0.25);
+        QVERIFY(cancel->isVisible());
+        if (const auto shot = qEnvironmentVariable("DOTKEEP_TEST_SCREENSHOT"); !shot.isEmpty()) {
+            QTest::qWait(150);
+            window->grabWindow().save(shot);
+        }
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          cancel->mapToScene(cancel->boundingRect().center()).toPoint());
+        QTRY_VERIFY(window->property("details").toString().contains("Upload cancelled"));
+        QTRY_VERIFY(!backend.busy());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         auto *button = item(window->contentItem(), "backupButton");

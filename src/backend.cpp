@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QUrl>
+#include <csignal>
 
 QString Backend::worker() {
     auto dir = QDir(QCoreApplication::applicationDirPath());
@@ -11,7 +12,12 @@ QString Backend::worker() {
     return QFile::exists(local) ? local : dir.absoluteFilePath("../share/dotkeep/dotkeep.py");
 }
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(QObject *parent, const QString &script)
+    : QObject(parent), m_script(script.isEmpty() ? worker() : script) {
+    // Give each worker its own process group so cancellation also stops Git's
+    // transport helpers without signalling the GUI or its launching terminal.
+    m_process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    connect(&m_process, &QProcess::readyReadStandardOutput, this, &Backend::readOutput);
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         complete(status == QProcess::NormalExit ? code : 1);
     });
@@ -31,8 +37,12 @@ void Backend::run(const QString &action, const QString &repo, bool option, const
         return;
     m_locker = std::make_unique<QEventLoopLocker>();
     m_action = action;
+    m_cancelled = false;
+    m_progress.clear();
+    m_result.clear();
+    emit progressChanged();
     emit changed();
-    QStringList args{worker(), action, "--json", "--key-stdin"};
+    QStringList args{m_script, action, "--json", "--key-stdin", "--progress"};
     if (!repo.isEmpty())
         args << "--repo" << repo;
     if (option)
@@ -44,9 +54,29 @@ void Backend::run(const QString &action, const QString &repo, bool option, const
     m_process.closeWriteChannel();
 }
 
+void Backend::readOutput() {
+    while (m_process.canReadLine()) {
+        const auto event = QJsonDocument::fromJson(m_process.readLine()).toVariant().toMap();
+        if (event.contains("progress")) {
+            m_progress = event.value("progress").toMap();
+            emit progressChanged();
+        } else {
+            m_result = event;
+        }
+    }
+}
+
+void Backend::cancelUpload() {
+    const auto pid = m_process.processId();
+    if (pid > 1 && m_action == "backup" && m_progress.value("stage") == "upload"
+        && m_result.isEmpty() && !m_cancelled)
+        m_cancelled = ::kill(-static_cast<pid_t>(pid), SIGTERM) == 0;
+}
+
 void Backend::complete(int code) {
+    readOutput();
     const QString action = m_action;
-    auto result = QJsonDocument::fromJson(m_process.readAllStandardOutput()).toVariant().toMap();
+    const auto result = m_result;
     QString error = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
     if (!code && !result.isEmpty()) {
         error.clear();
@@ -56,6 +86,8 @@ void Backend::complete(int code) {
             if (!image.isEmpty() && !image.endsWith(".mp4") && !image.endsWith(".webm"))
                 m_desktop.insert("image", QUrl::fromLocalFile(image));
         }
+    } else if (m_cancelled) {
+        error = tr("Upload cancelled. GitHub did not confirm this push. Retry using the same repository.");
     } else if (error.isEmpty()) {
         error = m_process.errorString();
     }

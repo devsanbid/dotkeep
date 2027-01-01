@@ -30,6 +30,32 @@ ApplicationWindow {
     property string snapshot: ""
     property bool failed: false
     property bool missing: false
+    readonly property var transfer: backend.progress
+    readonly property bool sending: phase === "running" && transfer.stage === "upload"
+    readonly property bool confirming: phase === "running" && transfer.stage === "confirm"
+    readonly property real fraction: transfer.total ? Math.min(0.99, (transfer.sent || 0) / transfer.total) : 0
+
+    function sizeLabel(bytes: real): string {
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"]
+        let unit = 0
+        while (bytes >= 1024 && unit < units.length - 1) {
+            bytes /= 1024
+            ++unit
+        }
+        return bytes.toLocaleString(Qt.locale(), "f", unit === 0 ? 0 : 2) + " " + units[unit]
+    }
+    function stageTitle(stage: string): string {
+        switch (stage) {
+        case "connect": return qsTr("Checking GitHub repository…")
+        case "collect": return qsTr("Collecting dotfiles and app inventory…")
+        case "encrypt": return qsTr("Encrypting snapshot…")
+        case "verify": return qsTr("Verifying snapshot…")
+        case "prepare": return qsTr("Preparing Git upload…")
+        case "upload": return qsTr("Uploading to GitHub")
+        case "confirm": return qsTr("Waiting for GitHub to confirm the push…")
+        default: return qsTr("Working… Large backups can take several minutes.")
+        }
+    }
 
     function show(name: string) {
         task = name
@@ -65,6 +91,9 @@ ApplicationWindow {
             win.failed = error.length > 0
             win.phase = win.failed ? "setup" : "done"
             win.details = error || result.message || ""
+            if (action === "backup" && github.checked && win.failed) extra.checked = false
+            if (action === "backup" && !win.failed && result.sent)
+                win.details = qsTr("%1 uploaded").arg(win.sizeLabel(result.sent)) + "\n" + win.details
             if (!win.failed && action === "preview") {
                 win.snapshot = result.id
                 win.phase = "preview"
@@ -353,7 +382,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: win.task === "key" ? (win.dataView.key ? qsTr("Save this key in your password manager. You need it to restore on another device.") : qsTr("Your first backup creates a key. To restore, enter your saved key in Apply config."))
-                      : win.phase === "running" ? qsTr("Working… Large backups can take several minutes.")
+                      : win.phase === "running" ? win.stageTitle(win.transfer.stage || "")
                       : win.phase === "done" ? qsTr("Complete")
                       : win.phase === "preview" ? qsTr("Review the files below. Applying replaces matching files, saves originals and runs your theme hooks.")
                       : win.phase === "apps" ? qsTr("Review packages before installing in a terminal. Foreign packages may require manual installation.")
@@ -397,7 +426,37 @@ ApplicationWindow {
                 font.pixelSize: 15
                 onVisibleChanged: if (visible) selectAll()
             }
-            ProgressBar { visible: win.phase === "running"; Layout.fillWidth: true; indeterminate: visible }
+            RowLayout {
+                visible: win.sending || win.confirming
+                Layout.fillWidth: true
+                Copy {
+                    objectName: "uploadedSize"
+                    Layout.fillWidth: true
+                    font.weight: Font.DemiBold
+                    text: win.confirming || !win.transfer.total
+                          ? qsTr("%1 sent").arg(win.sizeLabel(win.transfer.sent || 0))
+                          : qsTr("%1 of about %2").arg(win.sizeLabel(win.transfer.sent || 0)).arg(win.sizeLabel(win.transfer.total))
+                }
+                Copy {
+                    objectName: "uploadPercent"
+                    visible: win.sending && !!win.transfer.total
+                    font.weight: Font.Bold
+                    color: theme.accent
+                    text: Math.floor(100 * win.fraction).toLocaleString(Qt.locale(), "f", 0) + "%"
+                }
+            }
+            ProgressBar {
+                objectName: "uploadProgress"
+                visible: win.phase === "running"
+                Layout.fillWidth: true
+                indeterminate: visible && (!win.sending || !win.transfer.total)
+                value: win.fraction
+            }
+            Note {
+                objectName: "uploadSpeed"
+                visible: win.sending && !!win.transfer.speed
+                text: qsTr("%1/s").arg(win.sizeLabel(win.transfer.speed || 0))
+            }
             ScrollView {
                 id: output
                 visible: !!win.details && win.phase !== "running"
@@ -421,7 +480,13 @@ ApplicationWindow {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 12
-                Command { text: qsTr("Close"); enabled: !backend.busy; onClicked: dialog.close() }
+                Command {
+                    objectName: "cancelUpload"
+                    text: qsTr("Cancel upload")
+                    visible: win.sending
+                    onClicked: backend.cancelUpload()
+                }
+                Command { text: qsTr("Close"); visible: !win.sending; enabled: !backend.busy; onClicked: dialog.close() }
                 Command {
                     primary: true
                     visible: win.task !== "key" && win.phase !== "done" && win.phase !== "running" && (win.phase !== "apps" || win.missing)

@@ -143,6 +143,21 @@ class Worker(unittest.TestCase):
             self.assertEqual(command.call_count, 1)
             self.assertEqual(command.call_args.args, ("gh", "repo", "create", "me/backup", "--private"))
 
+    def test_upload_reports_bytes_even_when_object_count_is_misleading(self):
+        log = (
+            "Counting objects: 100% (50/50), done.\r"
+            "Writing objects:  90% (45/50), 2.50 MiB | 512.00 KiB/s\r"
+            "Writing objects: 100% (50/50), 1.25 GiB | 4.50 MiB/s, done.\n"
+            "remote: rejected by server\n"
+        )
+        cmd = [sys.executable, "-c", f"import sys; sys.stderr.write({log!r}); sys.exit(1)"]
+        total = 1300 * 1024**2
+        with patch.object(d, "progress") as event:
+            with self.assertRaisesRegex(RuntimeError, "rejected by server"):
+                d.push_stream(cmd, self.root, os.environ, total)
+            event.assert_any_call("upload", sent=2621440, total=total, speed=524288)
+            event.assert_called_with("confirm", sent=1342177280, total=total, speed=4718592)
+
     def test_git_round_trip(self):
         remote = self.root / "remote.git"
         subprocess.run(["git", "init", "--bare", "-b", "main", "-q", remote], check=True)
@@ -153,12 +168,19 @@ class Worker(unittest.TestCase):
             return original(vault, *local, **kwargs)
 
         with patch.object(d, "git", local_git), patch.object(d, "privacy", return_value="main"):
+            sizes = []
             for value in ("https://github.com/me/backup", "me/backup"):
                 repo, vault, url, branch = d.github(value, False)
                 self.assertEqual(repo, "me/backup")
+                if sizes:
+                    self.assertEqual(d.pending_bytes(vault), 0)
                 d.snapshot(vault)
                 d.write(vault / "app/.dotkeep/recovery.key", self.key.read_bytes())
-                d.publish(vault, repo, url, branch)
+                with patch.object(d, "progress") as event:
+                    self.assertGreater(d.publish(vault, repo, url, branch), 0)
+                    self.assertEqual(event.call_args.args, ("confirm",))
+                    sizes.append(event.call_args.kwargs["total"])
+            self.assertLess(sizes[1], sizes[0])
             shutil.rmtree(vault)
             _, restored, _, _ = d.github("git@github.com:me/backup.git", False)
             self.assertEqual(d.saved(restored, "latest")["desktop"], self.info)

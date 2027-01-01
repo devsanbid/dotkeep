@@ -216,6 +216,12 @@ IGNORED = {
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 PACKAGE = re.compile(r"[a-zA-Z0-9_@+][a-zA-Z0-9_@+.:-]*")
 THEME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
+STREAM_PROGRESS = False
+
+
+def progress(stage, **fields):
+    if STREAM_PROGRESS:
+        print(json.dumps({"progress": {"stage": stage, **fields}}), flush=True)
 
 
 def run(*args, cwd=None, env=None, codes=(0,), interactive=False):
@@ -463,11 +469,14 @@ def unlock(supplied, new=False):
 def snapshot(vault):
     with TemporaryDirectory(dir=STATE) as tmp:
         stage = Path(tmp)
+        progress("collect")
         profile = collect(stage)
+        progress("encrypt")
         vault.mkdir(parents=True, exist_ok=True)
         if not (vault / "store/config").exists():
             restic(vault, "init")
         restic(vault, "backup", "--host", "dotkeep", "--tag", "omarchy", "--quiet", ".", cwd=stage)
+        progress("verify")
         restic(vault, "check")
         return profile
 
@@ -680,10 +689,10 @@ def install(plan):
     print("Finished. Sign in again after changing your login shell.")
 
 
-def git(vault, *args, codes=(0,)):
+def git(vault, *args, codes=(0,), transfer_size=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GH_HOST="github.com")
-    return run(
+    command = [
         "git",
         "-c",
         "credential.helper=",
@@ -698,10 +707,72 @@ def git(vault, *args, codes=(0,)):
         "-c",
         "user.email=dotkeep@localhost",
         *args,
+    ]
+    if transfer_size is not None:
+        return push_stream(command, vault, env, transfer_size)
+    return run(*command, cwd=vault, env=env, codes=codes)
+
+
+def pending_bytes(vault):
+    # Only count objects absent from the fetched branch, including any earlier
+    # unpushed commits. Pack compression makes this an estimate.
+    remote = git(vault, "rev-parse", "--verify", "--quiet", "FETCH_HEAD", codes=(0, 1))
+    revisions = ["HEAD"] + (["^" + remote] if remote else [])
+    ids = git(vault, "rev-list", "--objects", "--no-object-names", *revisions)
+    if not ids:
+        return 0
+    result = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objectsize)"],
         cwd=vault,
-        env=env,
-        codes=codes,
+        text=True,
+        input=ids + "\n",
+        capture_output=True,
+        check=False,
+        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     )
+    return sum(map(int, result.stdout.split())) if result.returncode == 0 else 0
+
+
+TRANSFER = re.compile(
+    r"^Writing objects: +\d+% +\(\d+/\d+\), +([\d.]+) (bytes|[KMGT]iB)"
+    r"(?: +\| +([\d.]+) (bytes|[KMGT]iB)/s)?"
+)
+
+
+def git_bytes(amount, unit):
+    return round(float(amount) * 1024 ** ("bytes", "KiB", "MiB", "GiB", "TiB").index(unit))
+
+
+def push_stream(command, vault, env, total):
+    # Git's percentage counts objects. A tiny tree and a large encrypted pack
+    # count equally, so the GUI uses its byte counter instead.
+    progress("upload", sent=0, total=total)
+    tail = ""
+    sent = 0
+    with subprocess.Popen(
+        command,
+        cwd=vault,
+        env={**env, "LC_ALL": "C"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as proc:
+        # Universal newlines split both carriage-return updates and final lines.
+        for line in proc.stdout:
+            match = TRANSFER.match(line)
+            if match:
+                amount, unit, rate, rate_unit = match.groups()
+                sent = max(sent, git_bytes(amount, unit))
+                speed = git_bytes(rate, rate_unit) if rate else 0
+                stage = "confirm" if ", done." in line else "upload"
+                progress(stage, sent=sent, total=total, speed=speed)
+            elif not line.startswith(("Writing objects:", "Counting objects:", "Compressing objects:")):
+                tail = (tail + line)[-1500:]
+        if proc.wait():
+            raise RuntimeError(f"Git push failed. {tail.strip()}")
+    return sent
 
 
 def privacy(repo):
@@ -740,6 +811,7 @@ def repository_name(value):
 
 def github(value, create):
     repo = repository_name(value)
+    progress("connect")
     if create:
         try:
             run("gh", "repo", "create", repo, "--private", env=dict(os.environ, GH_HOST="github.com"))
@@ -777,6 +849,7 @@ def github(value, create):
 
 
 def publish(vault, repo, url, branch):
+    progress("prepare")
     privacy(repo)
     # The recovery app is copied from a fixed source list. Never add the workspace,
     # recovery key, staging directory or the user's working tree to this index.
@@ -801,7 +874,18 @@ def publish(vault, repo, url, branch):
     for offset in range(0, len(tracked), 500):
         git(vault, "add", "-f", "--", *tracked[offset : offset + 500])
     git(vault, "commit", "-m", "Back up Omarchy " + datetime.now().date().isoformat())
-    git(vault, "-c", "pack.threads=2", "-c", "pack.window=0", "push", url, "HEAD:refs/heads/" + branch)
+    return git(
+        vault,
+        "-c",
+        "pack.threads=2",
+        "-c",
+        "pack.window=0",
+        "push",
+        "--progress",
+        url,
+        "HEAD:refs/heads/" + branch,
+        transfer_size=pending_bytes(vault),
+    )
 
 
 SOURCE = [
@@ -890,12 +974,14 @@ Keep recovery keys off the command line and out of chat.
             raise
     if action == "backup":
         profile = snapshot(vault)
+        sent = 0
         if repo:
-            publish(vault, repo, url, branch)
+            sent = publish(vault, repo, url, branch)
             write(STATE / "repo", repo.encode())
         summary = describe(profile)
         write(STATE / ("last-remote" if repo else "last-local"), summary.encode())
         return {
+            "sent": sent,
             "message": ("Pushed to " + repo if repo else "Saved locally")
             + "\n"
             + summary
@@ -938,6 +1024,7 @@ Keep recovery keys off the command line and out of chat.
 
 
 def main():
+    global STREAM_PROGRESS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version="Dotkeep 0.1.0")
     parser.add_argument(
@@ -947,10 +1034,14 @@ def main():
     parser.add_argument("subcommand", choices=["install"], nargs="?")
     parser.add_argument("--repo", default="", help="private GitHub URL or owner/name, otherwise local")
     parser.add_argument("--snapshot", default="latest")
+    parser.add_argument(
+        "--progress", action="store_true", help="Stream JSON progress events before the result"
+    )
     parser.add_argument("--target", type=Path, help="empty test directory, no desktop activation")
     for flag in ("json", "create", "key-stdin", "full", "hardware", "yes"):
         parser.add_argument("--" + flag, action="store_true")
     args = parser.parse_args()
+    STREAM_PROGRESS = args.progress
     if (args.action == "skill") != (args.subcommand == "install"):
         parser.error("Use skill install to install the local guide.")
     os.umask(0o077)
@@ -960,7 +1051,7 @@ def main():
             if args.action != "status":
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = execute(args)
-        print(json.dumps(result, indent=None if args.json else 2))
+        print(json.dumps(result, indent=None if args.json or args.progress else 2))
     except BlockingIOError:
         print("Another Dotkeep operation is running. Try again when it finishes.", file=sys.stderr)
         return 1

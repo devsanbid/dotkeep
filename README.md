@@ -20,6 +20,12 @@ gh auth login --hostname github.com
 3. Wait for the successful push message. The GitHub line records the last successful push from this installation. **Local** creates a separate offline backup and never uploads it. Each GitHub backup captures the current desktop, independently of local history.
 4. Repeat after changing your setup. Check the remote copy with `./dotkeep.py verify --repo YOUR-USERNAME/omarchy-dotfiles`. For a full rehearsal, use the empty-directory command below on another machine with your saved key.
 
+### Upload progress
+
+The backup dialog shows collection, encryption, verification and upload separately. During a push it shows Git's reported bytes sent and transfer speed. The percentage compares bytes sent with the estimated size of Git objects the remote branch lacks. Compression can change the final size. Dotkeep waits for GitHub to confirm the push before marking it complete.
+
+**Cancel upload** stops the current Git transfer. The encrypted snapshot and local commit stay on disk. Retry with the same repository and leave **Create a new private repository** unchecked. Git may resend data from an interrupted push. For a terminal progress stream, add `--progress` to the backup command. Each line is a JSON event or the final result.
+
 ## Recover after losing a laptop
 
 Start with a compatible Omarchy installation, install the prerequisites above and sign into GitHub. The private backup includes Dotkeep's source under `app/`. Download just that directory first.
