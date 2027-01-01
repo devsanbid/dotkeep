@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Dotkeep
+Comment=Back up and restore your Omarchy desktop
+Name[da]=Dotkeep
+Name[ar]=Dotkeep
+Comment[da]=Sikkerhedskopiér og gendan dit Omarchy-skrivebord
+Comment[ar]=نسخ سطح مكتب Omarchy واستعادته
+Exec=dotkeep open
+Icon=dotkeep
+Terminal=false
+Categories=Utility;
+StartupWMClass=dotkeep

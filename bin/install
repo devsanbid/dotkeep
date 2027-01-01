@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+"$root/bin/build"
+prefix="$HOME/.local"
+if [[ -e "$prefix/bin/dotkeep" && ! "$prefix/bin/dotkeep" -ef "$root/build/dotkeep" ]]; then
+  echo "Another Dotkeep executable is already installed in $prefix/bin" >&2
+  exit 1
+fi
+mkdir -p "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
+ln -sfn "$root/build/dotkeep" "$prefix/bin/dotkeep"
+install -m644 "$root/share/dotkeep.desktop" "$prefix/share/applications/"
+install -m644 "$root/share/dotkeep.svg" "$prefix/share/icons/hicolor/scalable/apps/"
