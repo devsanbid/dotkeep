@@ -26,7 +26,7 @@
   "Open terminal": "Åbn terminal",
   "Preview": "Forhåndsvis",
   "Preview the latest backup before applying. Only restore a backup you trust.": "Gennemse den nyeste kopi først. Gendan kun en kopi du stoler på.",
-  "Private repository (owner/name)": "Privat arkiv (ejer/navn)",
+  "Private repository (URL or owner/name)": "Privat arkiv (URL eller ejer/navn)",
   "Quit": "Afslut",
   "Recovery key": "Gendannelsesnøgle",
   "Refresh": "Opdatér",

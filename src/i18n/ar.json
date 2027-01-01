@@ -26,7 +26,7 @@
   "Open terminal": "فتح الطرفية",
   "Preview": "معاينة",
   "Preview the latest backup before applying. Only restore a backup you trust.": "راجع أحدث نسخة قبل التطبيق. لا تستعد إلا نسخة موثوقة.",
-  "Private repository (owner/name)": "مستودع خاص (المالك/الاسم)",
+  "Private repository (URL or owner/name)": "مستودع خاص (الرابط أو المالك/الاسم)",
   "Quit": "خروج",
   "Recovery key": "مفتاح الاسترداد",
   "Refresh": "تحديث",

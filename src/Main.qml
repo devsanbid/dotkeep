@@ -369,7 +369,7 @@ ApplicationWindow {
                     RadioButton { id: github; text: "GitHub"; checked: true; font.pixelSize: win.base }
                     RadioButton { text: qsTr("Local"); font.pixelSize: win.base }
                 }
-                Field { id: repo; visible: github.checked; placeholderText: qsTr("Private repository (owner/name)") }
+                Field { id: repo; visible: github.checked; placeholderText: qsTr("Private repository (URL or owner/name)") }
                 Field {
                     id: key
                     visible: github.checked && !win.dataView.key && !(win.task === "backup" && extra.checked)

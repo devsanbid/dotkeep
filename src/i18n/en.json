@@ -26,7 +26,7 @@
   "Open terminal": "Open terminal",
   "Preview": "Preview",
   "Preview the latest backup before applying. Only restore a backup you trust.": "Preview the latest backup before applying. Only restore a backup you trust.",
-  "Private repository (owner/name)": "Private repository (owner/name)",
+  "Private repository (URL or owner/name)": "Private repository (URL or owner/name)",
   "Quit": "Quit",
   "Recovery key": "Recovery key",
   "Refresh": "Refresh",

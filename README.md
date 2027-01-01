@@ -16,7 +16,7 @@ gh auth login --hostname github.com
 ```
 
 1. Choose **Recovery key**. Save the key in a password manager you can access after losing your laptop. If there is no key yet, the first backup generates it. **Without the key, GitHub alone cannot restore your settings.** Keep a second trusted way to access your GitHub account.
-2. Choose **Back up → GitHub**. Enter a repository such as `YOUR-USERNAME/omarchy-dotfiles`. For a new repository, tick **Create a new private repository** once. Choose **Back up and push**. On later runs use the same name without the checkbox. An existing repository must be empty or already contain a Dotkeep backup.
+2. Choose **Back up → GitHub**. Paste the GitHub repository URL or enter `YOUR-USERNAME/omarchy-dotfiles`. For a new repository, tick **Create a new private repository** once. Choose **Back up and push**. On later runs use the same name without the checkbox. An existing repository must be empty or already contain a Dotkeep backup.
 3. Wait for the successful push message. The GitHub line records the last successful push from this installation. **Local** creates a separate offline backup and never uploads it. Each GitHub backup captures the current desktop, independently of local history.
 4. Repeat after changing your setup. Check the remote copy with `./dotkeep.py verify --repo YOUR-USERNAME/omarchy-dotfiles`. For a full rehearsal, use the empty-directory command below on another machine with your saved key.
 

@@ -721,11 +721,35 @@ def privacy(repo):
     return data["default_branch"]
 
 
-def github(repo, create):
+def repository_name(value):
+    """Only pass a validated owner/name to gh, Git and the local cache."""
+    repo = (
+        re.sub(
+            r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)",
+            "",
+            value.strip(),
+            flags=re.IGNORECASE,
+        )
+        .removesuffix("/")
+        .removesuffix(".git")
+    )
     if not REPO.fullmatch(repo) or repo.endswith(".git") or ".." in repo:
-        raise ValueError("Enter a GitHub repository as owner/name.")
+        raise ValueError("Enter owner/name or https://github.com/owner/name. Use the repository root.")
+    return repo
+
+
+def github(value, create):
+    repo = repository_name(value)
     if create:
-        run("gh", "repo", "create", repo, "--private", env=dict(os.environ, GH_HOST="github.com"))
+        try:
+            run("gh", "repo", "create", repo, "--private", env=dict(os.environ, GH_HOST="github.com"))
+        except RuntimeError as exc:
+            if "already exists" not in str(exc).lower():
+                raise
+            raise ValueError(
+                f"{repo} already exists. If this is your empty private repository or Dotkeep backup, "
+                "uncheck Create a new private repository and retry."
+            ) from exc
     branch = privacy(repo)
     if not THEME.fullmatch(branch):
         raise ValueError("Use a simple default branch name like main.")
@@ -749,7 +773,7 @@ def github(repo, create):
         # Preserve an unpushed commit after a network failure. Never force push.
         if not git(vault, "branch", "--contains", "FETCH_HEAD", "--list", branch):
             git(vault, "merge", "--ff-only", "FETCH_HEAD")
-    return vault, url, branch
+    return repo, vault, url, branch
 
 
 def publish(vault, repo, url, branch):
@@ -847,7 +871,7 @@ Keep recovery keys off the command line and out of chat.
         return {"message": "Package review complete."}
     vault = STATE / "local"
     if repo:
-        vault, url, branch = github(repo, args.create and action == "backup")
+        repo, vault, url, branch = github(repo, args.create and action == "backup")
     exists = (vault / "store/config").is_file()
     if not exists and action != "backup":
         raise ValueError("No snapshot found. Check the repository or make a backup first.")
@@ -921,7 +945,7 @@ def main():
         choices=["status", "backup", "verify", "history", "preview", "apply", "apps", "install", "skill"],
     )
     parser.add_argument("subcommand", choices=["install"], nargs="?")
-    parser.add_argument("--repo", default="", help="private owner/name on GitHub, otherwise local")
+    parser.add_argument("--repo", default="", help="private GitHub URL or owner/name, otherwise local")
     parser.add_argument("--snapshot", default="latest")
     parser.add_argument("--target", type=Path, help="empty test directory, no desktop activation")
     for flag in ("json", "create", "key-stdin", "full", "hardware", "yes"):

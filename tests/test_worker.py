@@ -115,6 +115,34 @@ class Worker(unittest.TestCase):
         with patch.object(d, "run", return_value='{"private":false}'), self.assertRaises(ValueError):
             d.privacy("me/backup")
 
+    def test_repository_input(self):
+        for value in (
+            "me/backup",
+            " https://github.com/me/backup/ ",
+            "https://github.com/me/backup.git",
+            "git@github.com:me/backup.git",
+            "ssh://git@github.com/me/backup.git",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(d.repository_name(value), "me/backup")
+        for value in (
+            "https://github.com.example.org/me/backup",
+            "https://github.com/me/backup/tree/main",
+            "https://example@github.com/me/backup",
+            "https://github.com/../backup",
+            "https://github.com/me/backup?token=example",
+            "https://github.com/me/",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                d.repository_name(value)
+
+    def test_create_existing_repository_stops_before_upload(self):
+        with patch.object(d, "run", side_effect=RuntimeError("Name already exists")) as command:
+            with self.assertRaisesRegex(ValueError, "uncheck Create"):
+                d.github("https://github.com/me/backup", True)
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(command.call_args.args, ("gh", "repo", "create", "me/backup", "--private"))
+
     def test_git_round_trip(self):
         remote = self.root / "remote.git"
         subprocess.run(["git", "init", "--bare", "-b", "main", "-q", remote], check=True)
@@ -125,13 +153,14 @@ class Worker(unittest.TestCase):
             return original(vault, *local, **kwargs)
 
         with patch.object(d, "git", local_git), patch.object(d, "privacy", return_value="main"):
-            for i in range(2):
-                vault, url, branch = d.github("me/backup", False)
+            for value in ("https://github.com/me/backup", "me/backup"):
+                repo, vault, url, branch = d.github(value, False)
+                self.assertEqual(repo, "me/backup")
                 d.snapshot(vault)
                 d.write(vault / "app/.dotkeep/recovery.key", self.key.read_bytes())
-                d.publish(vault, "me/backup", url, branch)
+                d.publish(vault, repo, url, branch)
             shutil.rmtree(vault)
-            restored, _, _ = d.github("me/backup", False)
+            _, restored, _, _ = d.github("git@github.com:me/backup.git", False)
             self.assertEqual(d.saved(restored, "latest")["desktop"], self.info)
             self.assertEqual(len(json.loads(d.restic(restored, "snapshots", "--json"))), 2)
             self.assertTrue((restored / "app/bin/dotkeep").is_file())
